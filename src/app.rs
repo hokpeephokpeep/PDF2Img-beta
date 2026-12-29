@@ -75,6 +75,19 @@ impl Palette {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate(String),
+    Available { local: String, remote: String },
+    Error(String),
+}
+
+enum UpdateCheckMsg {
+    Result(UpdateStatus),
+}
+
 struct PendingOverwrite {
     dst_path: PathBuf,
     reply: Sender<OverwriteResponse>,
@@ -105,6 +118,9 @@ pub struct Pdf2ImgApp {
 
     tx: Sender<EngineEvent>,
     rx: Receiver<EngineEvent>,
+    update_tx: Sender<UpdateCheckMsg>,
+    update_rx: Receiver<UpdateCheckMsg>,
+    update_status: UpdateStatus,
     cancelled: Arc<AtomicBool>,
     pending_overwrite: Option<PendingOverwrite>,
     last_window_size: (f32, f32),
@@ -182,6 +198,7 @@ impl Pdf2ImgApp {
         cleanup_stale_temp_dirs();
 
         let (tx, rx) = unbounded();
+        let (update_tx, update_rx) = unbounded();
         let gs_exe = find_gs_executable();
 
         let mut logs = vec![LogEntry {
@@ -233,6 +250,9 @@ impl Pdf2ImgApp {
             status_text: "Ready".to_string(),
             tx,
             rx,
+            update_tx,
+            update_rx,
+            update_status: UpdateStatus::Idle,
             cancelled: Arc::new(AtomicBool::new(false)),
             pending_overwrite: None,
             last_window_size: (saved.window_width, saved.window_height),
@@ -381,6 +401,31 @@ impl Pdf2ImgApp {
     }
 
     fn poll_events(&mut self, ctx: &egui::Context) {
+        while let Ok(UpdateCheckMsg::Result(status)) = self.update_rx.try_recv() {
+            match &status {
+                UpdateStatus::UpToDate(sha) => {
+                    self.push_log(
+                        LogLevel::Success,
+                        format!("[UPDATE] Already up to date ({}).", sha),
+                    );
+                }
+                UpdateStatus::Available { local, remote } => {
+                    self.push_log(
+                        LogLevel::Auto,
+                        format!(
+                            "[UPDATE] New version available on GitHub! ({} → {})",
+                            local, remote
+                        ),
+                    );
+                }
+                UpdateStatus::Error(err) => {
+                    self.push_log(LogLevel::Warning, format!("[UPDATE] {}", err));
+                }
+                _ => {}
+            }
+            self.update_status = status;
+        }
+
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 EngineEvent::Log(entry) => {
@@ -482,6 +527,54 @@ impl Pdf2ImgApp {
                     }
                 }
             }
+        }
+    }
+
+    fn check_for_updates(&mut self) {
+        if self.update_status == UpdateStatus::Checking {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        self.push_log(LogLevel::Info, "[UPDATE] Checking GitHub for updates...");
+        let tx = self.update_tx.clone();
+        thread::spawn(move || {
+            let status = run_git_update_check();
+            let _ = tx.send(UpdateCheckMsg::Result(status));
+        });
+    }
+
+    fn launch_background_updater(&mut self, ctx: &egui::Context) {
+        let mut bat_path = PathBuf::from("update_app.bat");
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join("update_app.bat");
+                if candidate.exists() {
+                    bat_path = candidate;
+                }
+            }
+        }
+        if !bat_path.exists() {
+            self.update_status = UpdateStatus::Error("update_app.bat not found".to_string());
+            return;
+        }
+
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", &bat_path.to_string_lossy()]);
+        if let Some(parent) = bat_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                cmd.current_dir(parent);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+
+        if cmd.spawn().is_ok() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.update_status = UpdateStatus::Error("Failed to start update_app.bat".to_string());
         }
     }
 
@@ -711,6 +804,63 @@ impl Pdf2ImgApp {
                             if menu_item_button(ui, about_label, self.about_open, p) {
                                 self.about_open = true;
                                 self.menu_open = false;
+                            }
+
+                            ui.add_space(4.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+
+                            let upd_label = match &self.update_status {
+                                UpdateStatus::Checking => {
+                                    if th {
+                                        "⟳  กำลังเช็คอัปเดต..."
+                                    } else {
+                                        "⟳  Checking..."
+                                    }
+                                }
+                                UpdateStatus::Available { .. } => {
+                                    if th {
+                                        "⬇  อัปเดตเลย (มีเวอร์ชันใหม่)"
+                                    } else {
+                                        "⬇  Update Now (New!)"
+                                    }
+                                }
+                                _ => {
+                                    if th {
+                                        "🔄  เช็คอัปเดต (Git)"
+                                    } else {
+                                        "🔄  Check Updates"
+                                    }
+                                }
+                            };
+
+                            let is_avail = matches!(self.update_status, UpdateStatus::Available { .. });
+                            if menu_item_button(ui, upd_label, is_avail, p) {
+                                if is_avail {
+                                    self.launch_background_updater(ctx);
+                                    self.menu_open = false;
+                                } else {
+                                    self.check_for_updates();
+                                }
+                            }
+
+                            match &self.update_status {
+                                UpdateStatus::UpToDate(sha) => {
+                                    ui.label(thai_job(
+                                        &format!(
+                                            "{} ({})",
+                                            if th { "ล่าสุดแล้ว" } else { "Up to date" },
+                                            sha
+                                        ),
+                                        10.5,
+                                        ACCENT_GREEN,
+                                        false,
+                                    ));
+                                }
+                                UpdateStatus::Error(err) => {
+                                    ui.label(thai_job(err, 10.5, ACCENT_RED, false));
+                                }
+                                _ => {}
                             }
                         });
                 });
@@ -1655,6 +1805,57 @@ impl eframe::App for Pdf2ImgApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist_settings();
+    }
+}
+
+fn run_git_update_check() -> UpdateStatus {
+    let repo_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let git_cmd = |args: &[&str]| -> Result<String, String> {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(&repo_dir).args(args);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = cmd.output().map_err(|e| format!("git failed: {}", e))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "git command failed".to_string()
+            } else {
+                err
+            });
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+
+    let local_full = match git_cmd(&["rev-parse", "HEAD"]) {
+        Ok(s) => s,
+        Err(e) => return UpdateStatus::Error(e),
+    };
+    let remote_out = match git_cmd(&["ls-remote", "origin", "refs/heads/main"]) {
+        Ok(s) => s,
+        Err(e) => return UpdateStatus::Error(e),
+    };
+    let remote_full = match remote_out.split_whitespace().next() {
+        Some(s) => s.to_string(),
+        None => return UpdateStatus::Error("Remote main branch not found".to_string()),
+    };
+
+    let short = |s: &str| s.chars().take(7).collect::<String>();
+    if local_full == remote_full {
+        UpdateStatus::UpToDate(short(&local_full))
+    } else {
+        UpdateStatus::Available {
+            local: short(&local_full),
+            remote: short(&remote_full),
+        }
     }
 }
 
