@@ -1473,10 +1473,11 @@ impl Pdf2ImgApp {
         egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
+            .auto_sized()
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(400.0);
-                ui.add_space(6.0);
+                ui.set_width(410.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if let Some(ref icon_tex) = self.app_icon_tex {
                         ui.image((icon_tex.id(), Vec2::splat(36.0)));
@@ -1490,16 +1491,19 @@ impl Pdf2ImgApp {
                                 .color(p.text_primary),
                         );
                         ui.label(
-                            RichText::new("Rust Native Engine  •  Ghostscript 10.06")
-                                .size(11.5)
-                                .color(ACCENT_BLUE),
+                            RichText::new(format!(
+                                "Rust Native Engine  •  Ghostscript 10.06  •  Built {}",
+                                env!("BUILD_DATE")
+                            ))
+                            .size(11.0)
+                            .color(ACCENT_BLUE),
                         );
                     });
                 });
 
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 ui.separator();
-                ui.add_space(10.0);
+                ui.add_space(8.0);
 
                 let desc = if th {
                     "โปรแกรมแปลงไฟล์ PDF จาก Vector เป็น Raster อย่างแม่นยำ ช่วยให้เอกสารแสดงผลได้ถูกต้องตรงกันบนทุกอุปกรณ์ ในระดับความละเอียดที่เหมาะสมกับการใช้งานจริง พร้อมช่วยปกป้องไฟล์ Vector ต้นฉบับความละเอียดสูงจากการนำไปใช้งานต่อโดยไม่ได้รับอนุญาต"
@@ -1508,7 +1512,7 @@ impl Pdf2ImgApp {
                 };
                 ui.label(thai_job(desc, 12.5, p.text_secondary, false));
 
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 let highlights = if th {
                     "• คงค่าสี CMYK Multiply / Overprint และ K-only\n• แปลงสี True RGB ด้วย ICC Color Management\n• ปรับความละเอียดอัตโนมัติสำหรับส่งเมล (< 20 MB)\n• ประมวลผลหลายหน้าพร้อมกันด้วย Multi-Core CPU"
                 } else {
@@ -1516,23 +1520,41 @@ impl Pdf2ImgApp {
                 };
                 ui.label(thai_job(highlights, 11.5, p.text_muted, false));
 
-                ui.add_space(12.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(thai_job(
-                                if th { "ปิด" } else { "Close" },
-                                12.0,
-                                Color32::WHITE,
-                                false,
-                            ))
-                            .fill(ACCENT_BLUE)
-                            .min_size(Vec2::new(76.0, 28.0)),
-                        )
-                        .clicked()
-                    {
-                        self.about_open = false;
-                    }
+                ui.add_space(8.0);
+                ui.hyperlink_to(
+                    RichText::new("GitHub: hokpeephokpeep/PDF2Img-beta")
+                        .size(11.5)
+                        .color(ACCENT_BLUE),
+                    "https://github.com/hokpeephokpeep/PDF2Img-beta",
+                );
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(6.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("© tonwtch  •  Built {}", env!("BUILD_DATE")))
+                            .size(11.0)
+                            .color(p.text_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(thai_job(
+                                    if th { "ปิด" } else { "Close" },
+                                    12.0,
+                                    Color32::WHITE,
+                                    false,
+                                ))
+                                .fill(ACCENT_BLUE)
+                                .min_size(Vec2::new(76.0, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            self.about_open = false;
+                        }
+                    });
                 });
             });
     }
@@ -1552,6 +1574,7 @@ impl Pdf2ImgApp {
         egui::Window::new("File Exists")
             .collapsible(false)
             .resizable(false)
+            .auto_sized()
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_min_width(340.0);

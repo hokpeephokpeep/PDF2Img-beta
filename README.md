@@ -63,3 +63,9 @@ cargo build --release
 ```
 
 ไฟล์ที่คอมไพล์แล้วจะอยู่ที่ `target\release\pdf2img.exe` (สามารถคัดลอกมาวางคู่กับ `gs_bin\` และ `icon\` เป็น `PDF2Img.exe` เพื่อใช้งานแบบ Portable ได้ทันที)
+
+---
+
+<div align="center">
+  <sub>© tonwtch • <a href="https://github.com/hokpeephokpeep/PDF2Img-beta">GitHub: hokpeephokpeep/PDF2Img-beta</a></sub>
+</div>
